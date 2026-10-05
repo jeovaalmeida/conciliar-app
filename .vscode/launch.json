@@ -10,10 +10,11 @@
             "request": "launch",
             "preLaunchTask": "build",
             "program": "${workspaceFolder}/src/bin/Debug/net9.0/conciliar-app.dll",
-            //"args": ["MASTER", "OUROCARD_MASTERCARD_INTERNATIONAL-Fev_26.txt", "2026-02", ""],          //INSERIR
-            "args": ["MASTER", "OUROCARD_MASTERCARD_INTERNATIONAL-Próxima_Fatura.txt", "2026-05", "INSERIR"],    //INSERIR
-            //"args": ["VISA", "OUROCARD_VISA_INTERNATIONAL-Abr_26.txt", "2026-04", "INSERIR"],            //INSERIR
-            //"args": ["VISA", "OUROCARD_VISA_INTERNATIONAL-Próxima_Fatura.txt", "2026-04", "INSERIR"], // "INSERIR"],
+            //INSERIR
+            //"args": ["MASTER", "OUROCARD_MASTERCARD_INTERNATIONAL-Out_26.txt", "2026-10", "INSERIR"], 
+            //"args": ["MASTER", "OUROCARD_MASTERCARD_INTERNATIONAL-Próxima_Fatura.txt", "2026-07", ""],
+            "args": ["VISA", "OUROCARD_VISA_INTERNATIONAL-Out_26.txt", "2026-10", ""],
+            //"args": ["VISA", "OUROCARD_VISA_INTERNATIONAL-Próxima_Fatura.txt", "2026-08", ""],
             "cwd": "${workspaceFolder}/src",
             "stopAtEntry": false,
             "console": "integratedTerminal",

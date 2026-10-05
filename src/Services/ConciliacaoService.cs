@@ -320,6 +320,7 @@ namespace ConciliarApp.Services
 
                     planilha.Cells[linhaAtual, 2].Value = categoria ?? string.Empty;
                     planilha.Cells[linhaAtual, 3].Value = fornecedor ?? lancamento.Descricao;
+                    planilha.Cells[linhaAtual, 4].Value = string.Empty;
                     planilha.Cells[linhaAtual, 6].Value = lancamento.Valor;
                     planilha.Cells[linhaAtual, 7].Value = lancamento.Data.ToString("dd/MM/yyyy");
 
@@ -360,10 +361,12 @@ namespace ConciliarApp.Services
 
         private (string, string) ObterCategoriaEFornecedor(LancamentoExtrato lancamento)
         {
+            RemoverCidadesDaDescricao(lancamento);
+
             if (lancamento.Descricao.Contains("RDSAUDE") || lancamento.Descricao.Contains("DROGASIL"))
                 return ("Farmácia - Remédios - ", "Drogasil");
-            else if (lancamento.Descricao.Contains("Farmacias Grupo F27"))
-                return ("Farmácia - Remédios - ", "Levi");
+            else if (lancamento.Descricao.Contains("Farmacias Grupo F27") || lancamento.Descricao.Contains("ULTRA POPULAR"))
+                return ("Farmácia - Remédios - ", lancamento.Descricao);
             else if (lancamento.Descricao.Contains("DROGARIA"))
                 return ("Farmácia - Remédios - ", null);
             else if (lancamento.Descricao.Contains("AZPT"))
@@ -372,48 +375,68 @@ namespace ConciliarApp.Services
                 return ("Farmácia - Remédios - ", lancamento.Descricao);
             else if (lancamento.Descricao.Contains("MSCAP"))
                 return ("Loteria", "Ms Cap");
-            else if (lancamento.Descricao.Contains("LOCATELL")) 
+            else if (lancamento.Descricao.Contains("STEAMGAMES") || lancamento.Descricao.Contains("STEAM PURCHASE"))
+                return ("Games - Pc", "Steam - **???**");
+            else if (lancamento.Descricao.Contains("LOCATELL"))
                 return ("Veículos - Fox 2014 - Abastecimento", "Posto Locatelli");
-            else if (lancamento.Descricao.Contains("POSTO CARANDA")) 
+            else if (lancamento.Descricao.Contains("POSTO CARANDA"))
                 return ("Veículos - Fox 2014 - Abastecimento", "Posto Carandá");
             else if (lancamento.Descricao.Contains("COMBUSTIVE") || lancamento.Descricao.Contains("AUTO POSTO CARANDA") || lancamento.Descricao.ToUpper().Contains("ABASTECE AI"))
                 return ("Veículos - Fox 2014 - Abastecimento", null);
-            else if (lancamento.Descricao.Contains("SERTAO COMERCIAL") || 
-                     lancamento.Descricao.Contains("PETEL MATER") || 
-                     lancamento.Descricao.Contains("LIMA MAT") || 
-                     lancamento.Descricao.Contains("CASABELLA") || 
-                     lancamento.Descricao.Contains("CASA DAS CORES") || 
+            else if (lancamento.Descricao.Contains("SERTAO COMERCIAL") ||
+                     lancamento.Descricao.Contains("CASA DAS CORE") ||
+                     lancamento.Descricao.Contains("PETEL MATER") ||
+                     lancamento.Descricao.Contains("LIMA MAT") ||
+                     lancamento.Descricao.Contains("CASABELLA") ||
+                     lancamento.Descricao.Contains("CASA DAS CORES") ||
                      lancamento.Descricao.Contains("LEROY MERLIN") ||
                      lancamento.Descricao.ToUpper().Contains("ESPACOMIX") ||
                      lancamento.Descricao.Contains("AdaoJoseDaSilva")
-                     ) 
+                     )
                 return ("Material Construção - ", lancamento.Descricao);
             else if (lancamento.Descricao.Contains("EbenezerFrangoAss") ||
                      lancamento.Descricao.ToUpper().Contains("ASSADOS DA MATA") ||
                      lancamento.Descricao.ToUpper().Contains("FRANGOKIDELICIA") ||
+                     lancamento.Descricao.ToUpper().Contains("COMIDACASEIRA") ||
+                     lancamento.Descricao.ToUpper().Contains("COMIDA CASEIRA") ||
                      lancamento.Descricao.ToUpper().Contains("ASSADOS Q DELICIA"))
                 return ("Restaurante - Marmita", lancamento.Descricao);
-            else if (lancamento.Descricao.Contains("TRIGUEIRO") || 
+            else if (lancamento.Descricao.ToUpper().Contains("CUNHA PEREIRA ALIMENTO"))
+                return ("Restaurante - Marmita", "COMIDA CASEIRA");
+            else if (lancamento.Descricao.Contains("ANESIA RESTAURANTE"))
+                return ("Restaurante", "Anesia Restaurante");
+            else if (lancamento.Descricao.ToUpper().Contains("GALETERIA") || lancamento.Descricao.ToUpper().Contains("RESTAURANTE"))
+                return ("Restaurante", lancamento.Descricao);
+            else if (lancamento.Descricao.ToUpper().Contains("CHURRASCARIA"))
+                return ("Restaurante - Churrascaria", lancamento.Descricao + "??");
+            else if (lancamento.Descricao.Contains("TRIGUEIRO") ||
                      lancamento.Descricao.ToUpper().Contains("48232187MARIO") ||
+                     lancamento.Descricao.ToUpper().Contains("PANIFICADORA ALIANCA") ||
                      lancamento.Descricao.ToLower().Contains("padaria"))
                 return ("Padaria", lancamento.Descricao);
-            else if (lancamento.Descricao.ToUpper().Contains("TRIGOSDAMATA"))
-                return ("Padaria", "Trigos Da Mata");
+            else if (lancamento.Descricao.ToUpper().Contains("EXPRESS SALGADINHOS"))
+                return ("Lanche - Salgadinhos", "Express Salgadinhos");
+            else if (lancamento.Descricao.Contains("CACHORRO QUENTE DO TUT"))
+                return ("Lanche", lancamento.Descricao);
             else if (lancamento.Descricao.Contains("GRAN DONA LOURDES") ||
                      lancamento.Descricao.Contains("MARSUPS LANCHES") ||
                      lancamento.Descricao.Contains("BURGER KING") ||
                      lancamento.Descricao.Contains("BURGUER KING") ||
                      lancamento.Descricao.Contains("DAVALO E CARDOSO LTDA"))
                 return ("Lanche - Evelyn", lancamento.Descricao);
+            else if (lancamento.Descricao.ToUpper().Contains("LANCHE"))
+                return ("Lanche", lancamento.Descricao + "??");
             else if (lancamento.Descricao.Contains("PAG POKO"))
                 return ("Mercado", "Pag Poko");
+            else if (lancamento.Descricao.ToLower().Contains("mariaaparecidaalv"))
+                return ("Lanche", "Açai da Maria");
             else if (lancamento.Descricao.Contains("ASSAI"))
                 return ("Mercado", "Assaí");
             else if (lancamento.Descricao.Contains("COMPER"))
                 return ("Mercado", "Comper");
             else if (lancamento.Descricao.Contains("R L SUPERMERCADOS") || lancamento.Descricao.ToUpper().Contains("LUNARDI"))
                 return ("Mercado", "Lunardi");
-            else if (lancamento.Descricao.Contains("EMPORIOLC") || 
+            else if (lancamento.Descricao.Contains("EMPORIOLC") ||
                      lancamento.Descricao.Contains("MP *DIOGO"))
                 return ("Mercado", "Lúcia");
             else if (lancamento.Descricao.Contains("MISTER J"))
@@ -424,33 +447,44 @@ namespace ConciliarApp.Services
                 return ("Restaurante - Carne Assada", "Miro");
             else if (lancamento.Descricao.Contains("SUPERMERCADO"))
                 return ("Mercado", lancamento.Descricao);
-            else if (lancamento.Descricao.Contains("ANESIA RESTAURANTE"))
-                return ("Restaurante", "Anesia Restaurante");
-            else if (lancamento.Descricao.Contains("RESTAURANTE"))
-                return ("Restaurante", lancamento.Descricao);
             else if (lancamento.Descricao.ToUpper().Contains("PIZZARIA"))
                 return ("Lazer - Pizzaria", lancamento.Descricao);
             else if (lancamento.Descricao.Contains("DirceCenturion"))
                 return ("Salão de Beleza - Rozi", "Dirce");
             else if (lancamento.Descricao.Contains("SHOPEE"))
                 return ("Diversos - Compras Online", "Shopee");
+            else if (lancamento.Descricao.Contains("AMAZON BR"))
+                return ("Diversos - Compras Online", "Amazon");
             else if (lancamento.Descricao.Contains("ALIANCAAGUA"))
                 return ("Gás", "Aliança Gás ");
             else if (lancamento.Descricao.ToUpper().Contains("GAS"))
                 return ("Gás", lancamento.Descricao);
-            else if (lancamento.Descricao.ToUpper().Contains("ROBERTO "))
+            else if (lancamento.Descricao.ToUpper().Contains("ROBERTO"))
                 return ("Sacolão", "Roberto Lopes");
             else if (lancamento.Descricao.ToUpper().Contains(" SODIVI"))
                 return ("Software - Assinatura", "Só Dividendos");
-            else if (lancamento.Descricao.ToUpper().Contains(" SODIVI"))
-                return ("Software - Assinatura", "Só Dividendos");
-            else if (lancamento.Descricao.ToUpper().Contains("CAMPO GRANDE PARKING") 
+            else if (lancamento.Descricao.ToUpper().Contains("AMAZON AD FREE FOR PRI"))
+                return ("Streaming - Remoção de Anúncios", "Amazon Prime");
+            else if (lancamento.Descricao.ToUpper().Contains("AMAZON PRIME ALUGUEL"))
+                return ("Streaming - Aluguel de Filmes", "Amazon Prime");
+             else if (lancamento.Descricao.ToUpper().Contains("CAMPO GRANDE PARKING")
                 || lancamento.Descricao.ToUpper().Contains("ESTACIONAMENT")
                 || lancamento.Descricao.ToUpper().Contains("ALLPARK EMPREENDIMENTO")
+                || lancamento.Descricao.ToUpper().Contains("MEDPARK")
                 || lancamento.Descricao.ToUpper().Contains("SALA32"))
                 return ("Estacionamento", lancamento.Descricao);
 
             return (null, null);
+        }
+
+        private void RemoverCidadesDaDescricao(LancamentoExtrato lancamento)
+        {
+            lancamento.Descricao = lancamento.Descricao.Trim();
+            var pos = lancamento.Descricao.ToUpper().IndexOf("CAMPO GRANDE");
+            if (pos == -1)
+                pos = lancamento.Descricao.ToUpper().IndexOf("SAO PAULO");
+            if (pos != -1)
+                lancamento.Descricao = lancamento.Descricao.Substring(0, pos);
         }
     }
 
