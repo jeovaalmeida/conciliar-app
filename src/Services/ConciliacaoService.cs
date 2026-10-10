@@ -3,17 +3,26 @@ using System.Globalization;
 using System.IO;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
 using OfficeOpenXml;
+using UglyToad.PdfPig;
 using ConciliarApp.Extensions;
 using ConciliarApp.Models;
 
 namespace ConciliarApp.Services
 {
+    public enum FormatoExtrato
+    {
+        TXT,
+        PDF
+    }
+
     public class ConciliacaoService
     {
         // Métodos de extração
         
-        public List<LancamentoExtrato> ExtrairLancamentosDoExtrato(string caminhoArquivo)
+        public List<LancamentoExtrato> ExtrairLancamentosDoTxt(string caminhoArquivo)
         {
             try
             {
@@ -48,11 +57,93 @@ namespace ConciliarApp.Services
             }
         }
 
-        public HashSet<LancamentoExcel> ExtrairLancamentosDoExcel(string caminhoArquivo, string cartao, string nomePlanilha, out int linhaInicial, out int linhaInsercao)
+        // Dispatcher: escolhe o parser conforme o formato do extrato
+        public List<LancamentoExtrato> ExtrairLancamentosDoExtrato(string caminhoArquivo, FormatoExtrato formato)
+        {
+            return formato == FormatoExtrato.PDF
+                ? ExtrairLancamentosDoPdf(caminhoArquivo)
+                : ExtrairLancamentosDoTxt(caminhoArquivo);
+        }
+
+        private static readonly Dictionary<string, int> MesesAbreviados = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Jan"] = 1, ["Fev"] = 2, ["Mar"] = 3, ["Abr"] = 4, ["Mai"] = 5, ["Jun"] = 6,
+            ["Jul"] = 7, ["Ago"] = 8, ["Set"] = 9, ["Out"] = 10, ["Nov"] = 11, ["Dez"] = 12
+        };
+
+        // O PdfPig extrai o texto da página sem quebras de linha, na ordem: valor, descrição, data
+        // (ex.: "R$ 29,00Assados Da Mata18 Set"). A descrição não pode conter "R$",
+        // o que evita capturar linhas de total ("Total do cartão: R$ 1.598,92...")
+        private static readonly Regex LancamentoPdfRegex = new(
+            @"R\$\s*([\d.]+,\d{2})((?:(?!R\$).)+?)(\d{1,2})\s+(Jan|Fev|Mar|Abr|Mai|Jun|Jul|Ago|Set|Out|Nov|Dez)",
+            RegexOptions.Compiled);
+
+        public List<LancamentoExtrato> ExtrairLancamentosDoPdf(string caminhoArquivo)
+        {
+            List<LancamentoExtrato> lancamentos = new();
+
+            try
+            {
+                using (PdfDocument documento = PdfDocument.Open(caminhoArquivo))
+                {
+                    // Os lançamentos vêm a partir da página 3
+                    for (int i = 2; i < documento.NumberOfPages; i++)
+                    {
+                        string texto = documento.GetPage(i + 1).Text;
+                        if (string.IsNullOrWhiteSpace(texto))
+                            continue;
+
+                        // Os lançamentos terminam na seção "Taxas e encargos"; descarta o restante da página
+                        int idx = texto.IndexOf("Taxas e encargos", StringComparison.OrdinalIgnoreCase);
+                        if (idx >= 0)
+                            texto = texto.Substring(0, idx);
+
+                        foreach (Match match in LancamentoPdfRegex.Matches(texto))
+                        {
+                            decimal valor = decimal.Parse(match.Groups[1].Value, CultureInfo.GetCultureInfo("pt-BR"));
+                            string descricao = match.Groups[2].Value.Trim();
+                            int dia = int.Parse(match.Groups[3].Value);
+                            int mes = MesesAbreviados[match.Groups[4].Value];
+
+                            // Inferir o ano: ano corrente; se a data ficar no futuro, usa o ano anterior
+                            int ano = DateTime.Now.Year;
+                            DateTime data = new DateTime(ano, mes, dia);
+                            if (data > DateTime.Now)
+                                data = new DateTime(ano - 1, mes, dia);
+
+                            lancamentos.Add(new LancamentoExtrato
+                            {
+                                Data = data,
+                                Valor = valor,
+                                Descricao = descricao.Truncate(47).PadRight(50, ' '),
+                                ExisteNoExcel = false
+                            });
+                        }
+                    }
+                }
+
+                return lancamentos;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Erro ao processar o arquivo PDF: {ex.Message}");
+                return new List<LancamentoExtrato>();
+            }
+        }
+
+        public HashSet<LancamentoExcel> ExtrairLancamentosDoExcel(string caminhoArquivo, string cartao, string nomePlanilha, FormatoExtrato formato, out int linhaInicial, out int linhaInsercao)
         {
             FileInfo arquivoInfo = new FileInfo(caminhoArquivo);
             linhaInicial = 0;
             linhaInsercao = 0;
+
+            // O cabeçalho/rodapé da seção no Excel varia conforme o formato do extrato
+            string cabecalhoSecao = formato == FormatoExtrato.PDF
+                ? $"CARTÃO DE CRÉDITO: {cartao} (BANCO BTG)"
+                : $"CARTÃO DE CRÉDITO: {cartao}";
+            string rodapeSecao = formato == FormatoExtrato.PDF
+                ? $"TOTAL ({cartao} BANCO BTG):"
+                : $"TOTAL ({cartao}):";
 
             using (ExcelPackage pacote = new ExcelPackage(arquivoInfo))
             {
@@ -67,12 +158,12 @@ namespace ConciliarApp.Services
                     string valor2aCelula = planilha.Cells[linha, 2].Text;
                     string valor3aCelula = planilha.Cells[linha, 3].Text;
 
-                    if (valor1aCelula.Equals($"CARTÃO DE CRÉDITO: {cartao}", StringComparison.OrdinalIgnoreCase))
+                    if (valor1aCelula.Equals(cabecalhoSecao, StringComparison.OrdinalIgnoreCase))
                     {
                         encontrouCartaoDeCredito = true;
                         linhaInicial = linha + 1;
                     }
-                    else if (encontrouCartaoDeCredito && valor2aCelula.Equals($"TOTAL ({cartao}):", StringComparison.OrdinalIgnoreCase))
+                    else if (encontrouCartaoDeCredito && valor2aCelula.Equals(rodapeSecao, StringComparison.OrdinalIgnoreCase))
                     {
                         encontrouCartaoDeCredito = false;
                     }
@@ -219,12 +310,12 @@ namespace ConciliarApp.Services
             return true;
         }
 
-        public LancamentosProcessados ExtrairEMarcarLancamentos(string caminhoArquivoExcel, string caminhoArquivoExtrato, string cartao, string nomePlanilha)
+        public LancamentosProcessados ExtrairEMarcarLancamentos(string caminhoArquivoExcel, string caminhoArquivoExtrato, string cartao, string nomePlanilha, FormatoExtrato formato)
         {
             var lancamentosProcessados = new LancamentosProcessados
             {
-                LancamentosExtrato = ExtrairLancamentosDoExtrato(caminhoArquivoExtrato),
-                LancamentosExcel = ExtrairLancamentosDoExcel(caminhoArquivoExcel, cartao, nomePlanilha, out int linhaInicial, out int linhaInsercao),
+                LancamentosExtrato = ExtrairLancamentosDoExtrato(caminhoArquivoExtrato, formato),
+                LancamentosExcel = ExtrairLancamentosDoExcel(caminhoArquivoExcel, cartao, nomePlanilha, formato, out int linhaInicial, out int linhaInsercao),
                 LancamentosComPequenaDiferenca = new List<(DateTime Data, string DescricaoExcel, string DescricaoExtrato, decimal ValorExcel, decimal ValorExtrato)>(),
                 LinhaInsercao = linhaInsercao
             };
@@ -329,11 +420,74 @@ namespace ConciliarApp.Services
                     planilha.Cells[linhaAtual, 1].Style.Fill.BackgroundColor.SetColor(System.Drawing.Color.Yellow);
                 }
 
+                // Ordenar as linhas inseridas pelas colunas B, C e F
+                OrdenarLinhasInseridas(planilha, linhaInsercao, lancamentosNaoNoExcel.Count);
+
                 // Salvar as alterações no arquivo Excel
                 pacote.Save();
 
                 Console.WriteLine($"\r\n{lancamentosNaoNoExcel.Count} lançamento(s) do extrato nao existente(s) no excel inserido(s) na planilha na linha {linhaInsercao}.");
             }
+        }
+
+        private void OrdenarLinhasInseridas(ExcelWorksheet planilha, int linhaInicial, int qtdLinhas)
+        {
+            if (qtdLinhas <= 1) return;
+
+            int ultimaLinha = linhaInicial + qtdLinhas - 1;
+            int colunas = planilha.Dimension.Columns;
+
+            // Captura o conteúdo de cada linha inserida (todas as colunas)
+            var linhas = new List<Dictionary<int, object>>();
+            for (int linha = linhaInicial; linha <= ultimaLinha; linha++)
+            {
+                var valores = new Dictionary<int, object>();
+                for (int col = 1; col <= colunas; col++)
+                    valores[col] = planilha.Cells[linha, col].Value;
+                linhas.Add(valores);
+            }
+
+            // Ordena pelas colunas B (2), C (3) e F (6)
+            linhas.Sort((a, b) =>
+            {
+                int cmp = CompararTexto(a[2], b[2]);
+                if (cmp != 0) return cmp;
+                cmp = CompararTexto(a[3], b[3]);
+                if (cmp != 0) return cmp;
+                return CompararNumero(a[6], b[6]);
+            });
+
+            // Escreve de volta as linhas ordenadas
+            for (int i = 0; i < linhas.Count; i++)
+            {
+                int linha = linhaInicial + i;
+                foreach (var kv in linhas[i])
+                    planilha.Cells[linha, kv.Key].Value = kv.Value;
+            }
+        }
+
+        private static int CompararTexto(object a, object b)
+        {
+            string sa = a?.ToString() ?? "";
+            string sb = b?.ToString() ?? "";
+            return string.Compare(sa, sb, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static int CompararNumero(object a, object b)
+        {
+            return ParaDecimal(a).CompareTo(ParaDecimal(b));
+        }
+
+        private static decimal ParaDecimal(object valor)
+        {
+            if (valor is decimal d) return d;
+            if (valor is double dbl) return (decimal)dbl;
+            if (valor is int i) return i;
+            if (valor is long l) return (decimal)l;
+            if (valor is float f) return (decimal)f;
+            if (valor is short s) return s;
+            if (valor is byte bt) return bt;
+            return 0m;
         }
 
         private static void CriarLinhasDuplicandoADeCopiarColar(List<LancamentoExtrato> lancamentosNaoNoExcel, int linhaInsercao, ExcelWorksheet planilha)
@@ -362,119 +516,135 @@ namespace ConciliarApp.Services
         private (string, string) ObterCategoriaEFornecedor(LancamentoExtrato lancamento)
         {
             RemoverCidadesDaDescricao(lancamento);
+            var desc = NormalizarDescricao(lancamento.Descricao);
 
-            if (lancamento.Descricao.Contains("RDSAUDE") || lancamento.Descricao.Contains("DROGASIL"))
+            if (desc.Contains("RDSAUDE") || desc.Contains("DROGASIL"))
                 return ("Farmácia - Remédios - ", "Drogasil");
-            else if (lancamento.Descricao.Contains("Farmacias Grupo F27") || lancamento.Descricao.Contains("ULTRA POPULAR"))
+            else if (desc.Contains("FARMACIASGRUPOF27") || desc.Contains("ULTRA POPULAR") || desc.Contains("FARMGRUPOMAIS"))
                 return ("Farmácia - Remédios - ", lancamento.Descricao);
-            else if (lancamento.Descricao.Contains("DROGARIA"))
+            else if (desc.Contains("DROGARIA"))
                 return ("Farmácia - Remédios - ", null);
-            else if (lancamento.Descricao.Contains("AZPT"))
+            else if (desc.Contains("AZPT"))
                 return ("Farmácia - Remédios - ", "Freire");
-            else if (lancamento.Descricao.ToLower().Contains("farm ") || lancamento.Descricao.ToLower().Contains("farmacia"))
+            else if (desc.Contains("FARMACIA"))
                 return ("Farmácia - Remédios - ", lancamento.Descricao);
-            else if (lancamento.Descricao.Contains("MSCAP"))
+            else if (desc.Contains("MSCAP"))
                 return ("Loteria", "Ms Cap");
-            else if (lancamento.Descricao.Contains("STEAMGAMES") || lancamento.Descricao.Contains("STEAM PURCHASE"))
+            else if (desc.Contains("STEAMGAMES") || desc.Contains("STEAMPURCHASE"))
                 return ("Games - Pc", "Steam - **???**");
-            else if (lancamento.Descricao.Contains("LOCATELL"))
+            else if (desc.Contains("LOCATELL"))
                 return ("Veículos - Fox 2014 - Abastecimento", "Posto Locatelli");
-            else if (lancamento.Descricao.Contains("POSTO CARANDA"))
+            else if (desc.Contains("POSTOCARANDA"))
                 return ("Veículos - Fox 2014 - Abastecimento", "Posto Carandá");
-            else if (lancamento.Descricao.Contains("COMBUSTIVE") || lancamento.Descricao.Contains("AUTO POSTO CARANDA") || lancamento.Descricao.ToUpper().Contains("ABASTECE AI"))
+            else if (desc.Contains("COMBUSTIVE") || desc.Contains("AUTOPOSTOCARANDA") || desc.Contains("ABASTECEAI"))
                 return ("Veículos - Fox 2014 - Abastecimento", null);
-            else if (lancamento.Descricao.Contains("SERTAO COMERCIAL") ||
-                     lancamento.Descricao.Contains("CASA DAS CORE") ||
-                     lancamento.Descricao.Contains("PETEL MATER") ||
-                     lancamento.Descricao.Contains("LIMA MAT") ||
-                     lancamento.Descricao.Contains("CASABELLA") ||
-                     lancamento.Descricao.Contains("CASA DAS CORES") ||
-                     lancamento.Descricao.Contains("LEROY MERLIN") ||
-                     lancamento.Descricao.ToUpper().Contains("ESPACOMIX") ||
-                     lancamento.Descricao.Contains("AdaoJoseDaSilva")
+            else if (desc.Contains("SERTAOCOMMERCIAL") ||
+                     desc.Contains("CASADASCORE") ||
+                     desc.Contains("PETELMATER") ||
+                     desc.Contains("LIMAMAT") ||
+                     desc.Contains("CASABELLA") ||
+                     desc.Contains("CASADASCORES") ||
+                     desc.Contains("LEROYMERLIN") ||
+                     desc.Contains("ESPACOMIX") ||
+                     desc.Contains("AdaoJoseDaSilva")
                      )
                 return ("Material Construção - ", lancamento.Descricao);
-            else if (lancamento.Descricao.Contains("EbenezerFrangoAss") ||
-                     lancamento.Descricao.ToUpper().Contains("ASSADOS DA MATA") ||
-                     lancamento.Descricao.ToUpper().Contains("FRANGOKIDELICIA") ||
-                     lancamento.Descricao.ToUpper().Contains("COMIDACASEIRA") ||
-                     lancamento.Descricao.ToUpper().Contains("COMIDA CASEIRA") ||
-                     lancamento.Descricao.ToUpper().Contains("ASSADOS Q DELICIA"))
+            else if (desc.Contains("EbenezerFrangoAss") ||
+                     desc.Contains("ASSADOSDAMATA") ||
+                     desc.Contains("FRANGOKIDELICIA") ||
+                     desc.Contains("COMIDACASEIRA") ||
+                     desc.Contains("COMIDACASEIRA") ||
+                     desc.Contains("ASSADOSQDELICIA"))
                 return ("Restaurante - Marmita", lancamento.Descricao);
-            else if (lancamento.Descricao.ToUpper().Contains("CUNHA PEREIRA ALIMENTO"))
+            else if (desc.Contains("CUNHAPEREIRAALIMENTO"))
                 return ("Restaurante - Marmita", "COMIDA CASEIRA");
-            else if (lancamento.Descricao.Contains("ANESIA RESTAURANTE"))
+            else if (desc.Contains("ANESIARESTAURANTE"))
                 return ("Restaurante", "Anesia Restaurante");
-            else if (lancamento.Descricao.ToUpper().Contains("GALETERIA") || lancamento.Descricao.ToUpper().Contains("RESTAURANTE"))
+            else if (desc.Contains("GALETERIA") || desc.Contains("RESTAURANTE"))
                 return ("Restaurante", lancamento.Descricao);
-            else if (lancamento.Descricao.ToUpper().Contains("CHURRASCARIA"))
+            else if (desc.Contains("CHURRASCARIA"))
                 return ("Restaurante - Churrascaria", lancamento.Descricao + "??");
-            else if (lancamento.Descricao.Contains("TRIGUEIRO") ||
-                     lancamento.Descricao.ToUpper().Contains("48232187MARIO") ||
-                     lancamento.Descricao.ToUpper().Contains("PANIFICADORA ALIANCA") ||
-                     lancamento.Descricao.ToLower().Contains("padaria"))
+            else if (desc.Contains("TRIGUEIRO") ||
+                     desc.Contains("48232187MARIO") ||
+                     desc.Contains("PANIFICADORAALIANCA") ||
+                     desc.Contains("PADARIA"))
                 return ("Padaria", lancamento.Descricao);
-            else if (lancamento.Descricao.ToUpper().Contains("EXPRESS SALGADINHOS"))
+            else if (desc.Contains("EXPRESSSALGADINHOS"))
                 return ("Lanche - Salgadinhos", "Express Salgadinhos");
-            else if (lancamento.Descricao.Contains("CACHORRO QUENTE DO TUT"))
+            else if (desc.Contains("CACHORROQUENTEDOTUT"))
                 return ("Lanche", lancamento.Descricao);
-            else if (lancamento.Descricao.Contains("GRAN DONA LOURDES") ||
-                     lancamento.Descricao.Contains("MARSUPS LANCHES") ||
-                     lancamento.Descricao.Contains("BURGER KING") ||
-                     lancamento.Descricao.Contains("BURGUER KING") ||
-                     lancamento.Descricao.Contains("DAVALO E CARDOSO LTDA"))
+            else if (desc.Contains("GRANDONALOURDES") ||
+                     desc.Contains("MARSUPLANCHES") ||
+                     desc.Contains("BURGERKING") ||
+                     desc.Contains("BURGUERKING") ||
+                     desc.Contains("DAVALECARDOSOLTDA"))
                 return ("Lanche - Evelyn", lancamento.Descricao);
-            else if (lancamento.Descricao.ToUpper().Contains("LANCHE"))
+            else if (desc.Contains("LANCHE"))
                 return ("Lanche", lancamento.Descricao + "??");
-            else if (lancamento.Descricao.Contains("PAG POKO"))
+            else if (desc.Contains("PAGPOKO"))
                 return ("Mercado", "Pag Poko");
-            else if (lancamento.Descricao.ToLower().Contains("mariaaparecidaalv"))
-                return ("Lanche", "Açai da Maria");
-            else if (lancamento.Descricao.Contains("ASSAI"))
-                return ("Mercado", "Assaí");
-            else if (lancamento.Descricao.Contains("COMPER"))
-                return ("Mercado", "Comper");
-            else if (lancamento.Descricao.Contains("R L SUPERMERCADOS") || lancamento.Descricao.ToUpper().Contains("LUNARDI"))
-                return ("Mercado", "Lunardi");
-            else if (lancamento.Descricao.Contains("EMPORIOLC") ||
-                     lancamento.Descricao.Contains("MP *DIOGO"))
-                return ("Mercado", "Lúcia");
-            else if (lancamento.Descricao.Contains("MISTER J"))
-                return ("Cerveja", "Mister Júnior");
-            else if (lancamento.Descricao.Contains("ATACADAO"))
-                return ("Mercado", "Atacadão");
-            else if (lancamento.Descricao.Contains("MERCADINHO DO MIRO"))
-                return ("Restaurante - Carne Assada", "Miro");
-            else if (lancamento.Descricao.Contains("SUPERMERCADO"))
+            else if (desc.Contains("POKOLTDA"))
                 return ("Mercado", lancamento.Descricao);
-            else if (lancamento.Descricao.ToUpper().Contains("PIZZARIA"))
+            else if (desc.Contains("MARIAAPARECIDAALV"))
+                return ("Lanche", "Açai da Maria");
+            else if (desc.Contains("ASSAI"))
+                return ("Mercado", "Assaí");
+            else if (desc.Contains("COMPER"))
+                return ("Mercado", "Comper");
+            else if (desc.Contains("RLSUPERMERCADOS") || desc.Contains("LUNARDI"))
+                return ("Mercado", "Lunardi");
+            else if (desc.Contains("EMPORIOLC") ||
+                     desc.Contains("MP*DIOGO"))
+                return ("Mercado", "Lúcia");
+            else if (desc.Contains("MISTERJ"))
+                return ("Cerveja", "Mister Júnior");
+            else if (desc.Contains("ATACADAO"))
+                return ("Mercado", "Atacadão");
+            else if (desc.Contains("MERCADINHODOMIRO"))
+                return ("Restaurante - Carne Assada", "Miro");
+            else if (desc.Contains("SUPERMERCADO"))
+                return ("Mercado", lancamento.Descricao);
+            else if (desc.Contains("PIZZARIA"))
                 return ("Lazer - Pizzaria", lancamento.Descricao);
-            else if (lancamento.Descricao.Contains("DirceCenturion"))
+            else             if (desc.Contains("DIRCECENTURION"))
                 return ("Salão de Beleza - Rozi", "Dirce");
-            else if (lancamento.Descricao.Contains("SHOPEE"))
+            else if (desc.Contains("SHOPEE"))
                 return ("Diversos - Compras Online", "Shopee");
-            else if (lancamento.Descricao.Contains("AMAZON BR"))
+            else if (desc.Contains("AMAZONBR"))
                 return ("Diversos - Compras Online", "Amazon");
-            else if (lancamento.Descricao.Contains("ALIANCAAGUA"))
+            else if (desc.Contains("ALIANCAAGUA"))
                 return ("Gás", "Aliança Gás ");
-            else if (lancamento.Descricao.ToUpper().Contains("GAS"))
+            else if (desc.Contains("GAS"))
                 return ("Gás", lancamento.Descricao);
-            else if (lancamento.Descricao.ToUpper().Contains("ROBERTO"))
+            else if (desc.Contains("ROBERTO"))
                 return ("Sacolão", "Roberto Lopes");
-            else if (lancamento.Descricao.ToUpper().Contains(" SODIVI"))
+            else if (desc.Contains("SODIVI"))
                 return ("Software - Assinatura", "Só Dividendos");
-            else if (lancamento.Descricao.ToUpper().Contains("AMAZON AD FREE FOR PRI"))
+            else if (desc.Contains("AMAZONADFREEFORPRI"))
                 return ("Streaming - Remoção de Anúncios", "Amazon Prime");
-            else if (lancamento.Descricao.ToUpper().Contains("AMAZON PRIME ALUGUEL"))
+            else if (desc.Contains("AMAZONPRIMEALUGUEL"))
                 return ("Streaming - Aluguel de Filmes", "Amazon Prime");
-             else if (lancamento.Descricao.ToUpper().Contains("CAMPO GRANDE PARKING")
-                || lancamento.Descricao.ToUpper().Contains("ESTACIONAMENT")
-                || lancamento.Descricao.ToUpper().Contains("ALLPARK EMPREENDIMENTO")
-                || lancamento.Descricao.ToUpper().Contains("MEDPARK")
-                || lancamento.Descricao.ToUpper().Contains("SALA32"))
+             else if (desc.Contains("CAMPOGRANDEPARKING")
+                || desc.Contains("ESTACIONAMENT")
+                || desc.Contains("ALLPARKEMPREENDIMENTO")
+                || desc.Contains("MEDPARK")
+                || desc.Contains("SALA32"))
                 return ("Estacionamento", lancamento.Descricao);
 
             return (null, null);
+        }
+
+        private static string NormalizarDescricao(string descricao)
+        {
+            if (string.IsNullOrEmpty(descricao)) return string.Empty;
+            var normalizado = descricao.Trim().ToUpper().Normalize(System.Text.NormalizationForm.FormD);
+            var sb = new System.Text.StringBuilder();
+            foreach (var c in normalizado)
+            {
+                if (char.IsLetterOrDigit(c))
+                    sb.Append(c);
+            }
+            return sb.ToString();
         }
 
         private void RemoverCidadesDaDescricao(LancamentoExtrato lancamento)

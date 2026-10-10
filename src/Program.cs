@@ -13,16 +13,30 @@ namespace ConciliarApp
     {
         static void Main(string[] args)
         {
-            if (args.Length < 3)
+            if (args.Length < 4)
             {
-                Console.WriteLine("Por favor, informe o nome do cartão (ex: MASTER, VISA), o nome do arquivo de extrato (TXT) e o nome da planilha (ex: 2025-03).");
+                Console.WriteLine("Por favor, informe o formato do extrato (TXT ou PDF), o nome do cartão (ex: MASTER, VISA), o nome do arquivo de extrato e o nome da planilha (ex: 2025-03).");
+                Console.WriteLine("Exemplo: TXT MASTER OUROCARD_MASTERCARD_INTERNATIONAL-Out_26.txt 2026-10");
+                Console.WriteLine("Exemplo: PDF MASTER 2026-10-07_Fatura_..._BTG_MOBILE.pdf 2026-10");
                 return;
             }
 
-            string cartao = args[0].ToUpper();
-            string nomeArquivoExtrato = args[1];
-            string nomePlanilha = args[2];
-            bool inserirLancamentos = args.Length > 3 && args[3].ToUpper() == "INSERIR";
+            string formato = args[0].ToUpper();
+            string cartao = args[1].ToUpper();
+            string nomeArquivoExtrato = args[2];
+            string nomePlanilha = args[3];
+            bool inserirLancamentos = args.Length > 4 && args[4].ToUpper() == "INSERIR";
+
+            FormatoExtrato formatoExtrato;
+            if (formato == "TXT")
+                formatoExtrato = FormatoExtrato.TXT;
+            else if (formato == "PDF")
+                formatoExtrato = FormatoExtrato.PDF;
+            else
+            {
+                Console.WriteLine($"Formato inválido: '{formato}'. Use TXT ou PDF.");
+                return;
+            }
             string caminhoOneDrive = @"C:\MyStuff\OneDrive\FileSync\"; // @"C:\Users\jeova\OneDrive\FileSync\";
             string caminhoArquivoExtrato = Path.Combine(caminhoOneDrive + "Extratos", nomeArquivoExtrato);
             ExcelPackage.LicenseContext = LicenseContext.NonCommercial;
@@ -32,7 +46,7 @@ namespace ConciliarApp
 
             Console.WriteLine($"\r\n{DateTime.Now} | Iniciando processamento | Planilha '{nomePlanilha}'");
 
-            var lancamentosProcessados = conciliacaoService.ExtrairEMarcarLancamentos(caminhoArquivoExcel, caminhoArquivoExtrato, cartao, nomePlanilha);
+            var lancamentosProcessados = conciliacaoService.ExtrairEMarcarLancamentos(caminhoArquivoExcel, caminhoArquivoExtrato, cartao, nomePlanilha, formatoExtrato);
 
             // Exibir todos os lançamentos do extrato
             conciliacaoService.ExibirLancamentosDoExtrato(lancamentosProcessados.LancamentosExtrato, nomeArquivoExtrato);
