@@ -39,6 +39,7 @@ namespace ConciliarApp
             }
             string caminhoOneDrive = @"C:\MyStuff\OneDrive\FileSync\"; // @"C:\Users\jeova\OneDrive\FileSync\";
             string caminhoArquivoExtrato = Path.Combine(caminhoOneDrive + "Extratos", nomeArquivoExtrato);
+
             ExcelPackage.LicenseContext = LicenseContext.NonCommercial;
             string caminhoArquivoExcel = caminhoOneDrive + @"_ControleFin\RecDesp-Fixas-Parc-2018-2026.xlsx";
 

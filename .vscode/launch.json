@@ -11,11 +11,13 @@
             "preLaunchTask": "build",
             "program": "${workspaceFolder}/src/bin/Debug/net9.0/conciliar-app.dll",
             //INSERIR
-            //"args": ["TXT", "MASTER", "OUROCARD_MASTERCARD_INTERNATIONAL-Out_26.txt", "2026-10", "INSERIR"], 
+            //"args": ["TXT", "MASTER", "OUROCARD_MASTERCARD_INTERNATIONAL-Dez_26.txt", "2026-12", ""], //INSERIR
             //"args": ["TXT", "MASTER", "OUROCARD_MASTERCARD_INTERNATIONAL-Próxima_Fatura.txt", "2026-07", ""],
-            "args": ["PDF", "MASTER", "2026-10-07_Fatura_Jeova Carneiro De Almeida_2104306_BTG_MOBILE.pdf", "2026-10", "INSERIR"],
-            //"args": ["TXT", "VISA", "OUROCARD_VISA_INTERNATIONAL-Out_26.txt", "2026-10", "INSERIR"],
-            //"args": ["TXT", "VISA", "OUROCARD_VISA_INTERNATIONAL-Próxima_Fatura.txt", "2026-08", ""],
+            //"args": ["TXT", "VISA", "OUROCARD_VISA_INTERNATIONAL-Dez_26.txt", "2026-12", ""],
+            //"args": ["TXT", "VISA", "OUROCARD_VISA_INTERNATIONAL-Próxima_Fatura.txt", "2026-12", ""],
+            //"args": ["PDF", "MASTER", "2026-10-07_Fatura_Jeova Carneiro De Almeida_2104306_BTG_MOBILE.pdf", "2026-10", ""],
+            //"args": ["PDF", "MASTER", "2026-11-07_Fatura_Jeova Carneiro De Almeida_2104306_BTG_DA_MOBILE.pdf", "2026-11", "INSERIR"],
+            "args": ["PDF", "MASTER", "2026-12-07_Fatura_Jeova Carneiro De Almeida_2104306_BTG_DA_MOBILE.pdf", "2026-12", "INSERIR"],
             "cwd": "${workspaceFolder}/src",
             "stopAtEntry": false,
             "console": "integratedTerminal",

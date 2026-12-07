@@ -19,5 +19,6 @@ namespace ConciliarApp.Models
             } 
         }
         public bool ExisteNoExcel { get; set; }
+        public bool EhCredito { get; set; }
     }
 }

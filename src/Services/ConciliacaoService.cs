@@ -74,8 +74,9 @@ namespace ConciliarApp.Services
         // O PdfPig extrai o texto da página sem quebras de linha, na ordem: valor, descrição, data
         // (ex.: "R$ 29,00Assados Da Mata18 Set"). A descrição não pode conter "R$",
         // o que evita capturar linhas de total ("Total do cartão: R$ 1.598,92...")
+        // Grupo 1 captura o sinal opcional ("-") antes do R$; créditos/devoluções vêm com sinal negativo
         private static readonly Regex LancamentoPdfRegex = new(
-            @"R\$\s*([\d.]+,\d{2})((?:(?!R\$).)+?)(\d{1,2})\s+(Jan|Fev|Mar|Abr|Mai|Jun|Jul|Ago|Set|Out|Nov|Dez)",
+            @"(-)?\s*R\$\s*([\d.]+,\d{2})((?:(?!R\$).)+?)(\d{1,2})\s+(Jan|Fev|Mar|Abr|Mai|Jun|Jul|Ago|Set|Out|Nov|Dez)",
             RegexOptions.Compiled);
 
         public List<LancamentoExtrato> ExtrairLancamentosDoPdf(string caminhoArquivo)
@@ -100,10 +101,20 @@ namespace ConciliarApp.Services
 
                         foreach (Match match in LancamentoPdfRegex.Matches(texto))
                         {
-                            decimal valor = decimal.Parse(match.Groups[1].Value, CultureInfo.GetCultureInfo("pt-BR"));
-                            string descricao = match.Groups[2].Value.Trim();
-                            int dia = int.Parse(match.Groups[3].Value);
-                            int mes = MesesAbreviados[match.Groups[4].Value];
+                            // Grupo 1: sinal opcional ("-"); créditos/devoluções vêm com sinal negativo
+                            bool ehCredito = match.Groups[1].Success;
+                            decimal valor = decimal.Parse(match.Groups[2].Value, CultureInfo.GetCultureInfo("pt-BR"));
+                            string descricao = match.Groups[3].Value.Trim();
+                            int dia = int.Parse(match.Groups[4].Value);
+                            int mes = MesesAbreviados[match.Groups[5].Value];
+
+                            // O pagamento da fatura não deve ser conciliado; ignora
+                            if (descricao.Contains("Pagamento de fatura", StringComparison.OrdinalIgnoreCase))
+                                continue;
+
+                            // Créditos (devoluções/cancelamentos) entram com valor negativo
+                            if (ehCredito)
+                                valor = -valor;
 
                             // Inferir o ano: ano corrente; se a data ficar no futuro, usa o ano anterior
                             int ano = DateTime.Now.Year;
@@ -116,8 +127,31 @@ namespace ConciliarApp.Services
                                 Data = data,
                                 Valor = valor,
                                 Descricao = descricao.Truncate(47).PadRight(50, ' '),
-                                ExisteNoExcel = false
+                                ExisteNoExcel = false,
+                                EhCredito = ehCredito
                             });
+                        }
+                    }
+
+                    // Saldo da fatura anterior (página 2) compõe o total a pagar
+                    if (documento.NumberOfPages >= 2)
+                    {
+                        string textoResumo = documento.GetPage(2).Text;
+                        Match mSaldo = Regex.Match(textoResumo, @"Saldo fatura anterior e pagamentos\s*:?\s*R\$\s*([\d.]+,\d{2})");
+                        if (mSaldo.Success)
+                        {
+                            decimal saldoAnterior = decimal.Parse(mSaldo.Groups[1].Value, CultureInfo.GetCultureInfo("pt-BR"));
+                            if (saldoAnterior != 0m)
+                            {
+                                lancamentos.Add(new LancamentoExtrato
+                                {
+                                    Data = DateTime.Now,
+                                    Valor = saldoAnterior,
+                                    Descricao = "Saldo fatura anterior".PadRight(50, ' '),
+                                    ExisteNoExcel = false,
+                                    EhCredito = false
+                                });
+                            }
                         }
                     }
                 }
@@ -437,33 +471,55 @@ namespace ConciliarApp.Services
             int ultimaLinha = linhaInicial + qtdLinhas - 1;
             int colunas = planilha.Dimension.Columns;
 
-            // Captura o conteúdo de cada linha inserida (todas as colunas)
-            var linhas = new List<Dictionary<int, object>>();
+            // Captura o conteúdo de cada linha inserida (valor OU fórmula, para preservar fórmulas)
+            var linhas = new List<(int Origem, Dictionary<int, (object Valor, string Formula)> Celulas)>();
             for (int linha = linhaInicial; linha <= ultimaLinha; linha++)
             {
-                var valores = new Dictionary<int, object>();
+                var celulas = new Dictionary<int, (object, string)>();
                 for (int col = 1; col <= colunas; col++)
-                    valores[col] = planilha.Cells[linha, col].Value;
-                linhas.Add(valores);
+                {
+                    var celula = planilha.Cells[linha, col];
+                    celulas[col] = (celula.Value, celula.Formula);
+                }
+                linhas.Add((linha, celulas));
             }
 
             // Ordena pelas colunas B (2), C (3) e F (6)
             linhas.Sort((a, b) =>
             {
-                int cmp = CompararTexto(a[2], b[2]);
+                int cmp = CompararTexto(a.Celulas[2].Valor, b.Celulas[2].Valor);
                 if (cmp != 0) return cmp;
-                cmp = CompararTexto(a[3], b[3]);
+                cmp = CompararTexto(a.Celulas[3].Valor, b.Celulas[3].Valor);
                 if (cmp != 0) return cmp;
-                return CompararNumero(a[6], b[6]);
+                return CompararNumero(a.Celulas[6].Valor, b.Celulas[6].Valor);
             });
 
-            // Escreve de volta as linhas ordenadas
+            // Escreve de volta as linhas ordenadas, preservando fórmulas (ajustadas à nova linha)
             for (int i = 0; i < linhas.Count; i++)
             {
-                int linha = linhaInicial + i;
-                foreach (var kv in linhas[i])
-                    planilha.Cells[linha, kv.Key].Value = kv.Value;
+                int linhaDestino = linhaInicial + i;
+                var (origem, celulas) = linhas[i];
+                foreach (var kv in celulas)
+                {
+                    int col = kv.Key;
+                    var (valor, formula) = kv.Value;
+                    var celula = planilha.Cells[linhaDestino, col];
+                    if (!string.IsNullOrEmpty(formula))
+                        celula.Formula = TraduzirFormulaParaLinha(formula, origem, linhaDestino, col);
+                    else
+                        celula.Value = valor;
+                }
             }
+        }
+
+        // Traduz uma fórmula em notação A1 de uma linha de origem para uma linha de destino,
+        // ajustando as referências relativas de linha (ex.: K124 -> K126).
+        private static string TraduzirFormulaParaLinha(string formulaA1, int deLinha, int paraLinha, int coluna)
+        {
+            if (string.IsNullOrEmpty(formulaA1) || deLinha == paraLinha)
+                return formulaA1;
+            string r1c1 = ExcelCellBase.TranslateToR1C1(formulaA1, deLinha, coluna);
+            return ExcelCellBase.TranslateFromR1C1(r1c1, paraLinha, coluna);
         }
 
         private static int CompararTexto(object a, object b)
@@ -496,19 +552,21 @@ namespace ConciliarApp.Services
             planilha.InsertRow(linhaInsercao, lancamentosNaoNoExcel.Count, linhaInsercao);
 
             // Copiar o conteúdo da linha original para as novas linhas
+            int linhaOrigem = linhaInsercao - 1;
             for (int i = 0; i < lancamentosNaoNoExcel.Count; i++)
             {
                 int linhaAtual = linhaInsercao + i;
                 for (int col = 1; col <= planilha.Dimension.Columns; col++)
                 {
-                    planilha.Cells[linhaAtual, col].Value = planilha.Cells[linhaInsercao - 1, col].Value;
-                    planilha.Cells[linhaAtual, col].StyleID = planilha.Cells[linhaInsercao - 1, col].StyleID;
+                    var celulaOrigem = planilha.Cells[linhaOrigem, col];
+                    var celulaDestino = planilha.Cells[linhaAtual, col];
+                    celulaDestino.StyleID = celulaOrigem.StyleID;
 
-                    // Ajustar as fórmulas para referenciar a linha correta
-                    if (!string.IsNullOrEmpty(planilha.Cells[linhaInsercao - 1, col].Formula))
-                    {
-                        planilha.Cells[linhaAtual, col].FormulaR1C1 = planilha.Cells[linhaInsercao - 1, col].FormulaR1C1;
-                    }
+                    // Fórmulas: traduzir as referências relativas para a linha de destino
+                    if (!string.IsNullOrEmpty(celulaOrigem.Formula))
+                        celulaDestino.Formula = TraduzirFormulaParaLinha(celulaOrigem.Formula, linhaOrigem, linhaAtual, col);
+                    else
+                        celulaDestino.Value = celulaOrigem.Value;
                 }
             }
         }
@@ -520,7 +578,7 @@ namespace ConciliarApp.Services
 
             if (desc.Contains("RDSAUDE") || desc.Contains("DROGASIL"))
                 return ("Farmácia - Remédios - ", "Drogasil");
-            else if (desc.Contains("FARMACIASGRUPOF27") || desc.Contains("ULTRA POPULAR") || desc.Contains("FARMGRUPOMAIS"))
+            else if (desc.Contains("FARMACIASGRUPOF27") || desc.Contains("ULTRAPOPULAR") || desc.Contains("FARMGRUPOMAIS"))
                 return ("Farmácia - Remédios - ", lancamento.Descricao);
             else if (desc.Contains("DROGARIA"))
                 return ("Farmácia - Remédios - ", null);
@@ -539,6 +597,8 @@ namespace ConciliarApp.Services
             else if (desc.Contains("COMBUSTIVE") || desc.Contains("AUTOPOSTOCARANDA") || desc.Contains("ABASTECEAI"))
                 return ("Veículos - Fox 2014 - Abastecimento", null);
             else if (desc.Contains("SERTAOCOMMERCIAL") ||
+                     desc.Contains("SERTAOCOMERCIALDE") ||
+                     desc.Contains("ALVORADAMAT") ||
                      desc.Contains("CASADASCORE") ||
                      desc.Contains("PETELMATER") ||
                      desc.Contains("LIMAMAT") ||
@@ -546,14 +606,14 @@ namespace ConciliarApp.Services
                      desc.Contains("CASADASCORES") ||
                      desc.Contains("LEROYMERLIN") ||
                      desc.Contains("ESPACOMIX") ||
-                     desc.Contains("AdaoJoseDaSilva")
-                     )
+                     desc.Contains("ADAOJOSEDASILVA"))
                 return ("Material Construção - ", lancamento.Descricao);
-            else if (desc.Contains("EbenezerFrangoAss") ||
+            else if (desc.Contains("EBENEZERFRA") ||
                      desc.Contains("ASSADOSDAMATA") ||
                      desc.Contains("FRANGOKIDELICIA") ||
                      desc.Contains("COMIDACASEIRA") ||
                      desc.Contains("COMIDACASEIRA") ||
+                     desc.Contains("ZACARIASFRANCISCODASILVALTDA") ||
                      desc.Contains("ASSADOSQDELICIA"))
                 return ("Restaurante - Marmita", lancamento.Descricao);
             else if (desc.Contains("CUNHAPEREIRAALIMENTO"))
@@ -571,7 +631,7 @@ namespace ConciliarApp.Services
                 return ("Padaria", lancamento.Descricao);
             else if (desc.Contains("EXPRESSSALGADINHOS"))
                 return ("Lanche - Salgadinhos", "Express Salgadinhos");
-            else if (desc.Contains("CACHORROQUENTEDOTUT"))
+            else if (desc.Contains("CACHORROQUENTEDOTUT") || desc.Contains("HOTDOGDOTUTU"))
                 return ("Lanche", lancamento.Descricao);
             else if (desc.Contains("GRANDONALOURDES") ||
                      desc.Contains("MARSUPLANCHES") ||
@@ -600,18 +660,20 @@ namespace ConciliarApp.Services
                 return ("Cerveja", "Mister Júnior");
             else if (desc.Contains("ATACADAO"))
                 return ("Mercado", "Atacadão");
-            else if (desc.Contains("MERCADINHODOMIRO"))
+            else if (desc.Contains("FORTATACADISTA"))
+                return ("Mercado", "Fort Atacadista");
+            else if (desc.Contains("DOMIRO"))
                 return ("Restaurante - Carne Assada", "Miro");
             else if (desc.Contains("SUPERMERCADO"))
                 return ("Mercado", lancamento.Descricao);
-            else if (desc.Contains("PIZZARIA"))
-                return ("Lazer - Pizzaria", lancamento.Descricao);
-            else             if (desc.Contains("DIRCECENTURION"))
+            else if (desc.Contains("PIZZARIA") || desc.Contains("PSABORDIVINO"))
+                return ("Lazer - Pizza", lancamento.Descricao);
+            else if (desc.Contains("DIRCECENTURION"))
                 return ("Salão de Beleza - Rozi", "Dirce");
-            else if (desc.Contains("SHOPEE"))
-                return ("Diversos - Compras Online", "Shopee");
-            else if (desc.Contains("AMAZONBR"))
-                return ("Diversos - Compras Online", "Amazon");
+            else if (desc.Contains("BRUNAROSAOLIV"))
+                return ("Salão de Beleza - Manicure - Rozi??", "Bruna");
+            else if (desc.Contains("SHOPEE") || desc.Contains("TIKTOK") || desc.Contains("AMAZON"))
+                return ("Compras Online", lancamento.Descricao);
             else if (desc.Contains("ALIANCAAGUA"))
                 return ("Gás", "Aliança Gás ");
             else if (desc.Contains("GAS"))
